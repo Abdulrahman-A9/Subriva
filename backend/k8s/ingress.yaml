@@ -1,0 +1,251 @@
+# ─────────────────────────────────────────────────────────────────────────────# ─────────────────────────────────────────────────────────────────────────────
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                  number: 80                port:                name: atlascore-backend              service:            backend:            pathType: Prefix          - path: /        paths:      http:    - host: api.yourdomain.com  # ← change  rules:      secretName: atlascore-wildcard-tls        - "api.yourdomain.com"  # ← change    - hosts:  tls:spec:    nginx.ingress.kubernetes.io/proxy-body-size: "20m"    kubernetes.io/ingress.class: "nginx"  annotations:  namespace: atlascore  name: atlascore-api-ingressmetadata:kind: IngressapiVersion: networking.k8s.io/v1# ── Ingress: public API subdomain ─────────────────────────────────────────────---  X-Real-IP: "$remote_addr"  X-Forwarded-Proto: "https"data:  namespace: atlascore  name: tenant-proxy-headersmetadata:kind: ConfigMapapiVersion: v1# ── ConfigMap: custom proxy headers forwarded to backend ─────────────────────---                  number: 80                port:                name: atlascore-frontend              service:            backend:            pathType: Prefix          - path: /                  number: 80                port:                name: atlascore-backend              service:            backend:            pathType: Prefix          - path: /webhooks                  number: 80                port:                name: atlascore-backend              service:            backend:            pathType: Prefix          - path: /static                  number: 80                port:                name: atlascore-backend              service:            backend:            pathType: Prefix          - path: /admin                  number: 80                port:                name: atlascore-backend              service:            backend:            pathType: Prefix          - path: /api        paths:      http:    - host: "*.yourdomain.com"  # ← change    # Wildcard rule — matches any *.yourdomain.com  rules:      secretName: atlascore-wildcard-tls        - "*.yourdomain.com"    # ← change    - hosts:  tls:spec:    # nginx.ingress.kubernetes.io/limit-rps: "100"    # Rate limiting (uncomment if ingress-nginx supports it)    nginx.ingress.kubernetes.io/proxy-set-headers: "atlascore/tenant-proxy-headers"    # Pass real Host header to Django so django-tenants can resolve the schema    nginx.ingress.kubernetes.io/proxy-connect-timeout: "10"    nginx.ingress.kubernetes.io/proxy-send-timeout: "120"    nginx.ingress.kubernetes.io/proxy-read-timeout: "120"    nginx.ingress.kubernetes.io/proxy-body-size: "20m"    kubernetes.io/ingress.class: "nginx"  annotations:  namespace: atlascore  name: atlascore-tenant-ingressmetadata:kind: IngressapiVersion: networking.k8s.io/v1# django-tenants reads the Host header and activates the correct PostgreSQL schema.# Each gym gets its own subdomain: gymname.yourdomain.com# ── Ingress: tenant subdomains  →  Backend API ────────────────────────────────---    - "api.yourdomain.com"      # ← change    - "*.yourdomain.com"        # ← change    - "yourdomain.com"          # ← change  dnsNames:    kind: ClusterIssuer    name: letsencrypt-production  issuerRef:  secretName: atlascore-wildcard-tlsspec:  namespace: atlascore  name: atlascore-wildcard-tlsmetadata:kind: CertificateapiVersion: cert-manager.io/v1# ── Wildcard TLS certificate ──────────────────────────────────────────────────---            class: nginx          ingress:      - http01:    solvers:      name: letsencrypt-production    privateKeySecretRef:    email: admin@yourdomain.com   # ← change    server: https://acme-v02.api.letsencrypt.org/directory  acme:spec:  name: letsencrypt-productionmetadata:kind: ClusterIssuerapiVersion: cert-manager.io/v1# ── ClusterIssuer (Let's Encrypt production) ──────────────────────────────────# ─────────────────────────────────────────────────────────────────────────────#   3. A wildcard DNS record:  *.yourdomain.com → LoadBalancer IP#   2. cert-manager installed              (helm install cert-manager jetstack/cert-manager --set installCRDs=true)#   1. nginx-ingress-controller installed  (helm install ingress-nginx ingress-nginx/ingress-nginx)# Prerequisites:## Handles wildcard subdomain routing: *.yourdomain.com# AtlasCore – Kubernetes Ingress (nginx-ingress-controller)# AtlasCore – Kubernetes Ingress
+# Requires: nginx ingress controller + cert-manager with Let's Encrypt
+# Install nginx ingress: https://kubernetes.github.io/ingress-nginx/deploy/
+# Install cert-manager:  https://cert-manager.io/docs/installation/
+# ─────────────────────────────────────────────────────────────────────────────
+
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: atlascore-ingress
+  namespace: atlascore
+  annotations:
+    # nginx
+    kubernetes.io/ingress.class: "nginx"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+    nginx.ingress.kubernetes.io/proxy-buffer-size: "128k"
+
+    # TLS – cert-manager (Let's Encrypt)
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+
+    # CORS & security headers
+    nginx.ingress.kubernetes.io/enable-cors: "true"
+    nginx.ingress.kubernetes.io/cors-allow-origin: "https://*.yourdomain.com"
+    nginx.ingress.kubernetes.io/cors-allow-methods: "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+    nginx.ingress.kubernetes.io/cors-allow-headers: "Authorization,Content-Type,X-CSRFToken"
+
+    # WebSocket support (for future use)
+    nginx.ingress.kubernetes.io/proxy-http-version: "1.1"
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection "upgrade";
+      proxy_set_header X-Forwarded-Host $host;
+      proxy_set_header X-Forwarded-Proto $scheme;
+
+spec:
+  tls:
+    # Wildcard cert covers all tenant subdomains
+    - hosts:
+        - "*.yourdomain.com"
+        - "yourdomain.com"
+      secretName: atlascore-tls-wildcard
+
+  rules:
+    # ── api.yourdomain.com → Django backend ───────────────────────────────────
+    - host: "api.yourdomain.com"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: atlascore-backend
+                port:
+                  number: 80
+
+    # ── app.yourdomain.com → Next.js frontend (main dashboard) ───────────────
+    - host: "app.yourdomain.com"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: atlascore-frontend
+                port:
+                  number: 80
+
+    # ── *.yourdomain.com → Django backend (tenant subdomains) ─────────────────
+    # Each gym gets its own subdomain e.g. gym1.yourdomain.com
+    # django-tenants resolves schema from HOST header automatically.
+    - host: "*.yourdomain.com"
+      http:
+        paths:
+          - path: /api/
+            pathType: Prefix
+            backend:
+              service:
+                name: atlascore-backend
+                port:
+                  number: 80
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: atlascore-frontend
+                port:
+                  number: 80
+
+---
+# ── Let's Encrypt ClusterIssuer ───────────────────────────────────────────────
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-prod
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: devops@yourdomain.com   # ← change this
+    privateKeySecretRef:
+      name: letsencrypt-prod-account-key
+    solvers:
+      - http01:
+          ingress:
+            class: nginx

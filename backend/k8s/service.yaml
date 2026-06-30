@@ -1,0 +1,101 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# AtlasCore – Kubernetes Services
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ── Backend API service ───────────────────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: atlascore-backend
+  namespace: atlascore
+  labels:
+    app: atlascore
+    component: backend
+spec:
+  type: ClusterIP
+  selector:
+    app: atlascore
+    component: backend
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8000
+      protocol: TCP
+
+---
+# ── Frontend service ──────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: atlascore-frontend
+  namespace: atlascore
+  labels:
+    app: atlascore
+    component: frontend
+spec:
+  type: ClusterIP
+  selector:
+    app: atlascore
+    component: frontend
+  ports:
+    - name: http
+      port: 80
+      targetPort: 3000
+      protocol: TCP
+
+---
+# ── Redis service (for Celery broker) ─────────────────────────────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: atlascore-redis
+  namespace: atlascore
+spec:
+  type: ClusterIP
+  selector:
+    app: atlascore
+    component: redis
+  ports:
+    - port: 6379
+      targetPort: 6379
+
+---
+# ── Redis Deployment ──────────────────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: atlascore-redis
+  namespace: atlascore
+  labels:
+    app: atlascore
+    component: redis
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: atlascore
+      component: redis
+  template:
+    metadata:
+      labels:
+        app: atlascore
+        component: redis
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          ports:
+            - containerPort: 6379
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "200m"
+              memory: "256Mi"
+          volumeMounts:
+            - mountPath: /data
+              name: redis-data
+      volumes:
+        - name: redis-data
+          emptyDir: {}   # replace with PersistentVolumeClaim for production persistence

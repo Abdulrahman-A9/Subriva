@@ -1,0 +1,105 @@
+# ============================================================
+# AtlasCore — Docker Compose (Development)
+# ============================================================
+
+version: '3.9'
+
+services:
+
+  db:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: atlascore_db
+      POSTGRES_USER: atlascore_user
+      POSTGRES_PASSWORD: atlascore_pass
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U atlascore_user -d atlascore_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build: .
+    restart: unless-stopped
+    command: >
+      sh -c "python manage.py migrate_schemas --shared --settings=atlascore.settings.development &&
+             python manage.py runserver 0.0.0.0:8000 --settings=atlascore.settings.development"
+    environment:
+      DJANGO_SETTINGS_MODULE: atlascore.settings.development
+      SECRET_KEY: dev-secret-key-not-for-production
+      DB_NAME: atlascore_db
+      DB_USER: atlascore_user
+      DB_PASSWORD: atlascore_pass
+      DB_HOST: db
+      DB_PORT: 5432
+      REDIS_URL: redis://redis:6379/0
+      FRONTEND_URL: http://localhost:3000
+      DEBUG: "True"
+    volumes:
+      - .:/app
+      - media_files:/app/media
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  celery:
+    build: .
+    restart: unless-stopped
+    command: celery -A atlascore worker -l INFO
+    environment:
+      DJANGO_SETTINGS_MODULE: atlascore.settings.development
+      SECRET_KEY: dev-secret-key-not-for-production
+      DB_NAME: atlascore_db
+      DB_USER: atlascore_user
+      DB_PASSWORD: atlascore_pass
+      DB_HOST: db
+      DB_PORT: 5432
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - .:/app
+    depends_on:
+      - db
+      - redis
+
+  celery-beat:
+    build: .
+    restart: unless-stopped
+    command: celery -A atlascore beat -l INFO --scheduler django_celery_beat.schedulers:DatabaseScheduler
+    environment:
+      DJANGO_SETTINGS_MODULE: atlascore.settings.development
+      SECRET_KEY: dev-secret-key-not-for-production
+      DB_NAME: atlascore_db
+      DB_USER: atlascore_user
+      DB_PASSWORD: atlascore_pass
+      DB_HOST: db
+      DB_PORT: 5432
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - .:/app
+    depends_on:
+      - db
+      - redis
+
+volumes:
+  postgres_data:
+  media_files:

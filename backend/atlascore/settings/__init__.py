@@ -1,0 +1,1 @@
+"""AtlasCore settings package"""

@@ -1,0 +1,257 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# AtlasCore – Kubernetes Deployments
+# Apply with: kubectl apply -f k8s/
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ── Namespace ─────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: atlascore
+
+---
+# ── Backend API (Django / gunicorn) ───────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: atlascore-backend
+  namespace: atlascore
+  labels:
+    app: atlascore
+    component: backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: atlascore
+      component: backend
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: atlascore
+        component: backend
+    spec:
+      containers:
+        - name: backend
+          image: ghcr.io/your-org/atlascore-backend:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - secretRef:
+                name: atlascore-secrets
+            - configMapRef:
+                name: atlascore-config
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+          readinessProbe:
+            httpGet:
+              path: /health/
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health/
+              port: 8000
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 5
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep 5"]
+
+---
+# ── Celery Worker ─────────────────────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: atlascore-celery-worker
+  namespace: atlascore
+  labels:
+    app: atlascore
+    component: celery-worker
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: atlascore
+      component: celery-worker
+  template:
+    metadata:
+      labels:
+        app: atlascore
+        component: celery-worker
+    spec:
+      containers:
+        - name: celery-worker
+          image: ghcr.io/your-org/atlascore-backend:latest
+          imagePullPolicy: Always
+          command:
+            - celery
+            - -A
+            - atlascore
+            - worker
+            - -l
+            - info
+            - -c
+            - "4"
+            - -Q
+            - default,high_priority
+          envFrom:
+            - secretRef:
+                name: atlascore-secrets
+            - configMapRef:
+                name: atlascore-config
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+
+---
+# ── Celery Beat (scheduler – single replica) ──────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: atlascore-celery-beat
+  namespace: atlascore
+  labels:
+    app: atlascore
+    component: celery-beat
+spec:
+  replicas: 1   # MUST be 1 – two beats would double-fire scheduled tasks
+  selector:
+    matchLabels:
+      app: atlascore
+      component: celery-beat
+  template:
+    metadata:
+      labels:
+        app: atlascore
+        component: celery-beat
+    spec:
+      containers:
+        - name: celery-beat
+          image: ghcr.io/your-org/atlascore-backend:latest
+          imagePullPolicy: Always
+          command:
+            - celery
+            - -A
+            - atlascore
+            - beat
+            - -l
+            - info
+            - --scheduler
+            - django_celery_beat.schedulers:DatabaseScheduler
+          envFrom:
+            - secretRef:
+                name: atlascore-secrets
+            - configMapRef:
+                name: atlascore-config
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "128Mi"
+            limits:
+              cpu: "200m"
+              memory: "256Mi"
+
+---
+# ── Frontend (Next.js) ────────────────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: atlascore-frontend
+  namespace: atlascore
+  labels:
+    app: atlascore
+    component: frontend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: atlascore
+      component: frontend
+  template:
+    metadata:
+      labels:
+        app: atlascore
+        component: frontend
+    spec:
+      containers:
+        - name: frontend
+          image: ghcr.io/your-org/atlascore-frontend:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 3000
+          env:
+            - name: NEXT_PUBLIC_API_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: atlascore-config
+                  key: NEXT_PUBLIC_API_URL
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 3000
+            initialDelaySeconds: 15
+            periodSeconds: 10
+
+---
+# ── ConfigMap (non-secret env) ────────────────────────────────────────────────
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: atlascore-config
+  namespace: atlascore
+data:
+  DEBUG: "False"
+  DJANGO_SETTINGS_MODULE: "atlascore.settings.production"
+  ALLOWED_HOSTS: ".yourdomain.com,yourdomain.com"
+  CORS_ALLOWED_ORIGINS: "https://app.yourdomain.com"
+  NEXT_PUBLIC_API_URL: "https://api.yourdomain.com"
+  FRONTEND_URL: "https://app.yourdomain.com"
+  CELERY_BROKER_URL: "redis://atlascore-redis:6379/0"
+  CELERY_RESULT_BACKEND: "redis://atlascore-redis:6379/1"
+
+---
+# ── Secret template (fill in values, then: kubectl apply -f) ─────────────────
+# DO NOT commit actual secret values to git.
+# Use:  kubectl create secret generic atlascore-secrets --from-env-file=.env.prod
+apiVersion: v1
+kind: Secret
+metadata:
+  name: atlascore-secrets
+  namespace: atlascore
+type: Opaque
+stringData:
+  SECRET_KEY: "CHANGE_ME"
+  DATABASE_URL: "postgres://user:password@db-host:5432/atlascore"
+  STRIPE_SECRET_KEY: "sk_live_..."
+  STRIPE_WEBHOOK_SECRET: "whsec_..."
+  MOYASAR_SECRET_KEY: "sk_live_..."
+  MOYASAR_WEBHOOK_SECRET: "CHANGE_ME"
+  MAILGUN_API_KEY: "key-..."
+  MAILGUN_SENDER_DOMAIN: "mail.yourdomain.com"
